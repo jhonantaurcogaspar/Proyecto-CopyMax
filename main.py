@@ -20,7 +20,7 @@ class AppCopyMax:
         database.iniciar_db()
         print("Base de datos lista.")
 
-        self.CURRENT_VERSION = "1.0.6" # Actualiza esto cada vez que compiles una nueva versión
+        self.CURRENT_VERSION = "1.0.7" # Actualiza esto cada vez que compiles una nueva versión
         self.GITHUB_REPO = "jhonantaurcogaspar/Proyecto-CopyMax"
         self.API_URL = f"https://api.github.com/repos/{self.GITHUB_REPO}/releases/latest"
 
@@ -132,11 +132,17 @@ class AppCopyMax:
                     messagebox.showwarning("Error de Release", "La última release no contiene archivos (assets) para descargar.", parent=self.root)
                 return
 
-            download_url = release_data['assets'][0].get('browser_download_url')
+            # Buscar el instalador (.exe) en los assets de la release
+            download_url = None
+            for asset in release_data.get('assets', []):
+                asset_name = asset.get('name', '').lower()
+                if asset_name.startswith('setup_') and asset_name.endswith('.exe'):
+                    download_url = asset.get('browser_download_url')
+                    break
 
-            if not latest_version_tag or not download_url:
+            if not download_url:
                 if manual_check:
-                    messagebox.showwarning("Error de Release", "No se pudo obtener la información completa de la versión desde GitHub.", parent=self.root)
+                    messagebox.showwarning("Error de Release", "La última release no contiene un archivo de instalación (Setup_...exe).", parent=self.root)
                 return
 
             # 3. Comparar versiones de forma segura
@@ -167,59 +173,29 @@ class AppCopyMax:
                 print(f"No se pudo verificar la versión (esto es normal si no hay internet): {e}")
 
     def _perform_update(self, download_url):
-        """Descarga y ejecuta el proceso de actualización."""
+        """Descarga y ejecuta el instalador de la nueva versión."""
         try:
-            # 1. Definir rutas
-            executable_path = sys.executable
-            executable_dir = os.path.dirname(executable_path)
-            current_exe_filename = os.path.basename(executable_path)
-            new_exe_path = os.path.join(executable_dir, "CopyMax_new.exe")
+            # 1. Definir ruta de descarga para el nuevo instalador en la carpeta temporal del sistema
+            temp_dir = os.environ.get("TEMP", os.path.dirname(sys.executable))
+            new_installer_path = os.path.join(temp_dir, "Setup_CopyMax_new.exe")
 
-            # 2. Informar al usuario y descargar la nueva versión
-            messagebox.showinfo("Actualización en Progreso", "Se está descargando la nueva versión. La aplicación se cerrará al finalizar la descarga para instalar la actualización.", parent=self.root)
-            urllib.request.urlretrieve(download_url, new_exe_path)
+            # 2. Informar al usuario y descargar el nuevo instalador
+            messagebox.showinfo(
+                "Actualización en Progreso",
+                "Se está descargando el instalador de la nueva versión.\n\n"
+                "La aplicación se cerrará y se iniciará el actualizador. "
+                "Por favor, siga las instrucciones que aparezcan en pantalla.",
+                parent=self.root
+            )
+            urllib.request.urlretrieve(download_url, new_installer_path)
 
-            # 3. Crear un script .bat más robusto para hacer el reemplazo
-            batch_script_content = f'''
-@echo off
-chcp 65001 > NUL
-title Actualizador de CopyMax
-echo.
-echo  =================================================
-echo      ACTUALIZANDO COPYMAX, POR FAVOR ESPERE...
-echo  =================================================
-echo.
-echo  La aplicacion se reiniciara automaticamente.
-echo  No cierre esta ventana.
-echo.
-
-:: Espera 3 segundos para que el programa principal se cierre completamente
-ping 127.0.0.1 -n 4 > nul
-
-:: Bucle para intentar eliminar el ejecutable antiguo.
-:retry_delete
-del "{current_exe_filename}" 2>NUL
-if exist "{current_exe_filename}" (
-    echo  [!] El archivo antiguo sigue en uso. Reintentando en 2 segundos...
-    ping 127.0.0.1 -n 3 > nul
-    goto retry_delete
-)
-echo  [+] Archivo antiguo eliminado correctamente.
-
-rename "CopyMax_new.exe" "{current_exe_filename}"
-echo  [+] Actualizacion aplicada. Reiniciando...
-start "" "{current_exe_filename}"
-del "%~f0"
-'''
-            script_path = os.path.join(executable_dir, "update.bat")
-            with open(script_path, "w", encoding="utf-8") as f:
-                f.write(batch_script_content)
-
-            # 4. Ejecutar el script y cerrar la aplicación actual
-            os.startfile(script_path)
+            # 3. Ejecutar el instalador y cerrar la aplicación actual.
+            # El instalador se encargará de desinstalar la versión vieja y poner la nueva.
+            # Usamos /SILENT para que intente hacerlo con la mínima intervención del usuario.
+            os.startfile(new_installer_path, arguments='/SILENT')
             self.root.destroy()
         except Exception as e:
-            messagebox.showerror("Error de Actualización", f"No se pudo completar la actualización automática.\n\nError: {e}\n\nPuede intentar descargarla manualmente desde GitHub.", parent=self.root)
+            messagebox.showerror("Error de Actualización", f"No se pudo completar la actualización automática.\n\nError: {e}\n\nPuede intentar descargar el instalador manualmente desde GitHub.", parent=self.root)
 
     def restaurar_backup_db(self):
         """Restaura la base de datos desde un archivo de copia de seguridad y reinicia la app."""
@@ -268,9 +244,30 @@ del "%~f0"
             shutil.copy2(backup_path, current_db_path)
             
             messagebox.showinfo("Restauración Completa", "La base de datos ha sido restaurada.\n\nLa aplicación se reiniciará ahora para aplicar los cambios.")
-            
-            python = sys.executable
-            os.execl(python, python, *sys.argv)
+
+            # --- Lógica de reinicio robusta para evitar errores de entorno ---
+            executable_path = sys.executable
+            executable_dir = os.path.dirname(executable_path)
+            current_exe_filename = os.path.basename(executable_path)
+
+            # Crear un script .bat para reiniciar de forma segura
+            restart_script_content = f'''
+@echo off
+title Reiniciando CopyMax...
+echo.
+echo  La aplicacion se esta reiniciando, por favor espere...
+echo.
+:: Espera 2 segundos para que el programa principal se cierre
+ping 127.0.0.1 -n 3 > nul
+:: Inicia la aplicacion de nuevo
+start "" "{current_exe_filename}"
+:: Borra este script
+del "%~f0"
+'''
+            script_path = os.path.join(executable_dir, "restart.bat")
+            with open(script_path, "w", encoding="utf-8") as f: f.write(restart_script_content)
+            os.startfile(script_path)
+            self.root.destroy()
         except Exception as e:
             messagebox.showerror("Error al restaurar", f"Ocurrió un error inesperado:\n{e}")
 

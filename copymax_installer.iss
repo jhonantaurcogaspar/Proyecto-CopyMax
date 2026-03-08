@@ -38,9 +38,7 @@ Filename: "{app}\CopyMax.exe"; Description: "{cm:LaunchProgram,CopyMax}"; Flags:
 
 [UninstallDelete]
 ; Borra los archivos de configuración y la base de datos al desinstalar.
-; ¡CUIDADO! Esto elimina los datos del usuario. Puedes comentar estas líneas si prefieres conservarlos.
-Type: files; Name: "{app}\config.json"
-Type: files; Name: "{app}\copymax_data.db"
+; ¡pe: files; Name: "{app}\copymax_data.db"
 
 [Code]
 
